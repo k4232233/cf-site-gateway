@@ -1,0 +1,12 @@
+# 本地开发使用的敏感环境变量示例
+# 复制本文件为 .dev.vars 后填写实际值（.dev.vars 已被 .gitignore 忽略）
+# 线上部署请使用 `npx wrangler secret put <KEY>` 设置
+
+# 用于 HMAC-SHA256 签名 Cookie 的随机长密钥（建议至少 32 位随机字符）
+AUTH_SECRET=replace-with-a-long-random-secret-key-at-least-32-chars
+
+# 登录账号（当 LOGIN_MODE = "account" 时使用）
+LOGIN_USERNAME=admin
+
+# 登录密码或访问口令
+LOGIN_PASSWORD=replace-with-strong-password
