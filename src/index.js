@@ -107,6 +107,33 @@ function handleLogoutRoute(isHttps) {
   });
 }
 
+function applyNoStoreHeaders(headers) {
+  headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  headers.set('CDN-Cache-Control', 'no-store');
+  headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+  headers.set('Pragma', 'no-cache');
+  headers.delete('ETag');
+  headers.delete('Last-Modified');
+}
+
+function patchSpecialHtml(pathname, html) {
+  if (pathname === '/youzi/index.html') {
+    // 禁用通达信桌面端本地文件 1s 轮询（网页下恒返回 404，每小时浪费 3600 次 Worker 额度）
+    return html.replace(
+      /\bsetInterval\(\s*checkConfigFile\s*,\s*\d+\s*\)\s*;?/g,
+      '/* disabled by gateway: checkConfigFile */'
+    );
+  }
+  if (pathname === '/global.html') {
+    // 移除 HTTPS 页面下会被浏览器拦截为 Mixed Content 的纯 HTTP 东财 IP 端点，直接走内置 HTTPS 域名端点
+    return html.replace(
+      /^[ \t]*\{\s*base:\s*['"]http:\/\/[^'"]+['"][^}]*\},?[ \t]*\r?\n?/gm,
+      ''
+    );
+  }
+  return html;
+}
+
 async function proxyToOrigin(request, env) {
   if (!env.ORIGIN_URL) {
     return new Response('ORIGIN_URL is not configured.', { status: 500 });
@@ -136,10 +163,15 @@ async function proxyToOrigin(request, env) {
     }
   }
 
-  // 避免对需要网关重写的 HTML / CSS / ECharts 主题命中源站 304 缓存
+  // 避免对动态接口、HTML 及需要重写的主题资源命中边缘/源站缓存
   const isThemeAssetPath =
     incomingUrl.pathname.endsWith('.css') || incomingUrl.pathname.endsWith('/echarts-theme.js');
-  if (isThemeAssetPath || incomingUrl.pathname === '/' || incomingUrl.pathname.endsWith('.html')) {
+  const isDynamicApiPath =
+    incomingUrl.pathname.startsWith('/api/') || incomingUrl.pathname === '/ver.txt';
+  const isHtmlPath =
+    incomingUrl.pathname === '/' || incomingUrl.pathname.endsWith('.html');
+
+  if (isThemeAssetPath || isDynamicApiPath || isHtmlPath) {
     forwardHeaders.delete('If-None-Match');
     forwardHeaders.delete('If-Modified-Since');
   }
@@ -151,7 +183,12 @@ async function proxyToOrigin(request, env) {
     redirect: 'manual',
   });
 
-  const upstreamResp = await fetch(upstreamRequest);
+  const fetchOptions =
+    isDynamicApiPath || isHtmlPath || isThemeAssetPath
+      ? { cf: { cacheTtl: 0, cacheEverything: false } }
+      : undefined;
+
+  const upstreamResp = await fetch(upstreamRequest, fetchOptions);
   const responseHeaders = new Headers(upstreamResp.headers);
 
   // 改写源站 3xx 重定向地址，防止跳回原域名
@@ -184,6 +221,9 @@ async function proxyToOrigin(request, env) {
   }
 
   if (!contentType.includes('text/html')) {
+    if (isDynamicApiPath) {
+      applyNoStoreHeaders(responseHeaders);
+    }
     return new Response(upstreamResp.body, {
       status: upstreamResp.status,
       statusText: upstreamResp.statusText,
@@ -191,12 +231,19 @@ async function proxyToOrigin(request, env) {
     });
   }
 
-  // 仅对 HTML 响应执行流式样式、Logo 与标题注入
+  // 仅对 HTML 响应执行流式样式、Logo、标题注入及专项清理
   responseHeaders.delete('Content-Length');
   responseHeaders.delete('Content-Encoding');
-  responseHeaders.delete('ETag');
-  responseHeaders.delete('Last-Modified');
-  const htmlResp = new Response(upstreamResp.body, {
+  applyNoStoreHeaders(responseHeaders);
+
+  const needsSpecialHtmlPatch =
+    upstreamResp.status === 200 &&
+    (incomingUrl.pathname === '/youzi/index.html' || incomingUrl.pathname === '/global.html');
+  const htmlBody = needsSpecialHtmlPatch
+    ? patchSpecialHtml(incomingUrl.pathname, await upstreamResp.text())
+    : upstreamResp.body;
+
+  const htmlResp = new Response(htmlBody, {
     status: upstreamResp.status,
     statusText: upstreamResp.statusText,
     headers: responseHeaders,
@@ -248,6 +295,14 @@ export default {
           'Content-Type': 'image/svg+xml; charset=utf-8',
           'Cache-Control': 'public, max-age=86400',
         },
+      });
+    }
+
+    // 兜底拦截旧标签页残留的通达信本地文件轮询请求，避免回源打源站
+    if (url.pathname.startsWith('/t0002/')) {
+      return new Response(null, {
+        status: 204,
+        headers: { 'Cache-Control': 'no-store' },
       });
     }
 
