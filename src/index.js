@@ -19,6 +19,13 @@ import {
 import { BRAND_LOGO_SVG } from './logo.svg.js';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const EASTMONEY_PROXY_PATH = '/__gw/em/api/qt/ulist.np/get';
+const EASTMONEY_UPSTREAMS = [
+  'https://push2.eastmoney.com',
+  'https://48.push2.eastmoney.com',
+  'http://117.184.38.132',
+  'http://43.144.251.121',
+];
 
 async function handleLoginRoute(request, env, isHttps) {
   const url = new URL(request.url);
@@ -116,6 +123,50 @@ function applyNoStoreHeaders(headers) {
   headers.delete('Last-Modified');
 }
 
+async function handleEastmoneyProxy(url) {
+  const isJsonp = url.searchParams.has('cb');
+  for (const base of EASTMONEY_UPSTREAMS) {
+    try {
+      const upstreamUrl = `${base}/api/qt/ulist.np/get${url.search}`;
+      const resp = await fetch(upstreamUrl, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Referer: 'https://quote.eastmoney.com/',
+          Accept: '*/*',
+        },
+        signal: AbortSignal.timeout(4500),
+        cf: { cacheEverything: false, cacheTtlByStatus: { '100-599': -1 } },
+      });
+      if (!resp.ok) continue;
+      const body = await resp.text();
+      if (!body || body.length < 20) continue;
+
+      const headers = new Headers({
+        'Content-Type': isJsonp
+          ? 'application/javascript; charset=utf-8'
+          : 'application/json; charset=utf-8',
+      });
+      applyNoStoreHeaders(headers);
+      return new Response(body, { status: 200, headers });
+    } catch {
+      // 当前节点失败或超时，自动回落下一个东财节点
+    }
+  }
+
+  const headers = new Headers({
+    'Content-Type': isJsonp
+      ? 'application/javascript; charset=utf-8'
+      : 'application/json; charset=utf-8',
+  });
+  applyNoStoreHeaders(headers);
+  return new Response(isJsonp ? '' : JSON.stringify({ error: 'Upstream unavailable' }), {
+    status: 502,
+    headers,
+  });
+}
+
 function patchSpecialHtml(pathname, html) {
   if (pathname === '/youzi/index.html') {
     // 禁用通达信桌面端本地文件 1s 轮询（网页下恒返回 404，每小时浪费 3600 次 Worker 额度）
@@ -125,10 +176,10 @@ function patchSpecialHtml(pathname, html) {
     );
   }
   if (pathname === '/global.html') {
-    // 移除 HTTPS 页面下会被浏览器拦截为 Mixed Content 的纯 HTTP 东财 IP 端点，直接走内置 HTTPS 域名端点
+    // 将东财直连端点替换为同源 HTTPS 网关转发，彻底解决 HTTPS Mixed Content 与客户端 IPv6 空响应问题
     return html.replace(
-      /^[ \t]*\{\s*base:\s*['"]http:\/\/[^'"]+['"][^}]*\},?[ \t]*\r?\n?/gm,
-      ''
+      /var\s+ENDPOINTS\s*=\s*\[[\s\S]*?\];/,
+      "var ENDPOINTS = [{ base:'/__gw/em', tag:'gw' }];"
     );
   }
   return html;
@@ -335,6 +386,14 @@ export default {
           headers: { 'Content-Type': 'application/json; charset=utf-8' },
         });
       }
+    }
+
+    // 东财全球指数同源 HTTPS 转发接口（位于登录门禁之后，防止未授权滥用）
+    if (url.pathname === EASTMONEY_PROXY_PATH) {
+      if (request.method !== 'GET') {
+        return new Response('Method Not Allowed', { status: 405 });
+      }
+      return handleEastmoneyProxy(url);
     }
 
     return proxyToOrigin(request, env);
