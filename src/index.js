@@ -163,17 +163,23 @@ async function proxyToOrigin(request, env) {
     }
   }
 
-  // 避免对动态接口、HTML 及需要重写的主题资源命中边缘/源站缓存
+  // 避免对动态接口、HTML 及需要重写的主题资源命中 Cloudflare 子请求缓存或源站 304 缓存
   const isThemeAssetPath =
     incomingUrl.pathname.endsWith('.css') || incomingUrl.pathname.endsWith('/echarts-theme.js');
   const isDynamicApiPath =
     incomingUrl.pathname.startsWith('/api/') || incomingUrl.pathname === '/ver.txt';
   const isHtmlPath =
     incomingUrl.pathname === '/' || incomingUrl.pathname.endsWith('.html');
+  const shouldBypassUpstreamCache = isThemeAssetPath || isDynamicApiPath || isHtmlPath;
 
-  if (isThemeAssetPath || isDynamicApiPath || isHtmlPath) {
+  if (shouldBypassUpstreamCache) {
     forwardHeaders.delete('If-None-Match');
     forwardHeaders.delete('If-Modified-Since');
+    // 在 Cloudflare 免费版上 cf.cacheTtl: 0 不生效，给回源 GET/HEAD 附加一次性查询参数，
+    // 彻底绕过自定义域名下残留的 Worker 子请求边缘缓存（浏览器地址栏完全无感知）
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      targetUrl.searchParams.set('_gw_nc', String(Date.now()));
+    }
   }
 
   const upstreamRequest = new Request(targetUrl.toString(), {
@@ -183,10 +189,9 @@ async function proxyToOrigin(request, env) {
     redirect: 'manual',
   });
 
-  const fetchOptions =
-    isDynamicApiPath || isHtmlPath || isThemeAssetPath
-      ? { cf: { cacheTtl: 0, cacheEverything: false } }
-      : undefined;
+  const fetchOptions = shouldBypassUpstreamCache
+    ? { cf: { cacheEverything: false, cacheTtlByStatus: { '100-599': -1 } } }
+    : undefined;
 
   const upstreamResp = await fetch(upstreamRequest, fetchOptions);
   const responseHeaders = new Headers(upstreamResp.headers);

@@ -19,8 +19,7 @@ SITE_TITLE = "观势·KURUMI"
 # - .hu-menu / .auth-mask / .auth-toast: 账号下拉菜单、登录/注册/用户中心弹窗与提示
 # - footer.site-footer / .icp-link / a[href*='beian.miit.gov.cn']: 页脚版权与 ICP 备案号区域
 # - .sidebar-item[data-tab='settings'] / .more-cell[data-tab='settings'] / section#settings: 桌面与移动端「复盘与交流」菜单及页面内容
-# - #ver-stale / #ver-mismatch: 源站版本比对误报的顶部蓝色/黄色刷新提示条
-HIDE_SELECTORS = "#sbUser, .sidebar-user, #hdrUser, .hdr-user, .hu-menu, .auth-mask, .auth-toast, footer.site-footer, .site-footer, .icp-link, a[href*='beian.miit.gov.cn'], .sidebar-item[data-tab='settings'], .more-cell[data-tab='settings'], section#settings, #ver-stale, #ver-mismatch"
+HIDE_SELECTORS = "#sbUser, .sidebar-user, #hdrUser, .hdr-user, .hu-menu, .auth-mask, .auth-toast, footer.site-footer, .site-footer, .icp-link, a[href*='beian.miit.gov.cn'], .sidebar-item[data-tab='settings'], .more-cell[data-tab='settings'], section#settings"
 
 # 自定义域名绑定示例（在 Cloudflare 控制台或取消下方注释配置）
 # routes = [
