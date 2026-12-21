@@ -19,6 +19,8 @@ import {
 import { BRAND_LOGO_SVG } from './logo.svg.js';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const CACHE_EPOCH_COOKIE_NAME = '__cf_gw_cache_v';
+const CACHE_EPOCH_VERSION = '2';
 const EASTMONEY_PROXY_PATH = '/__gw/em/api/qt/ulist.np/get';
 const EASTMONEY_UPSTREAMS = [
   'https://push2.eastmoney.com',
@@ -291,6 +293,22 @@ async function proxyToOrigin(request, env) {
   responseHeaders.delete('Content-Length');
   responseHeaders.delete('Content-Encoding');
   applyNoStoreHeaders(responseHeaders);
+
+  // 一次性清理历史上因 31 天 max-age=2678400 残留在用户浏览器磁盘缓存里的旧接口/页面
+  // （仅在浏览器尚未写入当前版本 Cookie 时触发一次，不清除 Cookie 或 localStorage）
+  if (
+    upstreamResp.status === 200 &&
+    request.method === 'GET' &&
+    incomingUrl.pathname === '/' &&
+    getCookie(request.headers.get('Cookie'), CACHE_EPOCH_COOKIE_NAME) !== CACHE_EPOCH_VERSION
+  ) {
+    const isHttps = incomingUrl.protocol === 'https:';
+    responseHeaders.set('Clear-Site-Data', '"cache"');
+    responseHeaders.append(
+      'Set-Cookie',
+      `${CACHE_EPOCH_COOKIE_NAME}=${CACHE_EPOCH_VERSION}; Path=/; Max-Age=31536000; SameSite=Lax${isHttps ? '; Secure' : ''}`
+    );
+  }
 
   const needsSpecialHtmlPatch =
     upstreamResp.status === 200 &&

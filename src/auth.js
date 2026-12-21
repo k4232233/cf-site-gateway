@@ -98,14 +98,14 @@ export function getCookie(cookieHeader, name) {
 }
 
 /**
- * 转发给源站前剔除网关专用 Cookie，避免泄露会话凭据
+ * 转发给源站前剔除所有网关专用 Cookie（__cf_gw_*），避免泄露给源站
  */
 export function stripGatewayCookie(cookieHeader) {
   if (!cookieHeader) return '';
   return cookieHeader
     .split(';')
     .map((part) => part.trim())
-    .filter((part) => part && !part.startsWith(`${SESSION_COOKIE_NAME}=`))
+    .filter((part) => part && !part.startsWith('__cf_gw_'))
     .join('; ');
 }
 
